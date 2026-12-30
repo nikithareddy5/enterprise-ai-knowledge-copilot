@@ -11,7 +11,7 @@ CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
 OLLAMA_HOST = "http://127.0.0.1:11434"
 
-LLM_MODEL = "llama3.2:1b"
+LLM_MODEL = "qwen2.5:3b"
 EMBEDDING_MODEL = "nomic-embed-text"
 
 CHUNK_SIZE = 800
