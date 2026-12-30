@@ -1,9 +1,26 @@
 from uuid import uuid4
+import logging
 
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import (
+    APIRouter,
+    UploadFile,
+    File,
+    HTTPException,
+    Query
+)
 
 from app.config import UPLOAD_DIR, MAX_UPLOAD_SIZE
 from app.services.pdf_service import extract_pdf_text
+from app.services.chunk_service import chunk_pages
+
+from app.services.vector_service import (
+    store_document,
+    delete_document,
+    search_documents,
+    get_chunk_count
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/documents",
@@ -12,7 +29,7 @@ router = APIRouter(
 
 
 @router.post("/upload", status_code=201)
-async def upload_document(file: UploadFile = File(...)):
+def upload_document(file: UploadFile = File(...)):
 
     filename = file.filename or ""
 
@@ -22,7 +39,7 @@ async def upload_document(file: UploadFile = File(...)):
             detail="Only PDF files are supported"
         )
 
-    content = await file.read(MAX_UPLOAD_SIZE + 1)
+    content = file.file.read(MAX_UPLOAD_SIZE + 1)
 
     if len(content) > MAX_UPLOAD_SIZE:
         raise HTTPException(
@@ -56,14 +73,68 @@ async def upload_document(file: UploadFile = File(...)):
 
         raise HTTPException(
             status_code=422,
-            detail="No extractable text found in PDF"
+            detail="No extractable text found"
+        )
+
+    chunks = chunk_pages(pages)
+
+    try:
+        indexed_chunks = store_document(
+            document_id,
+            filename,
+            chunks
+        )
+
+    except Exception:
+        logger.exception("Document indexing failed")
+
+        try:
+            delete_document(document_id)
+        except Exception:
+            logger.exception("Index cleanup failed")
+
+        file_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            status_code=503,
+            detail="Document indexing failed"
         )
 
     return {
         "document_id": document_id,
         "filename": filename,
-        "status": "extracted",
+        "status": "indexed",
         "pages_with_text": len(pages),
-        "characters": sum(len(p["text"]) for p in pages),
-        "preview": pages[0]["text"][:500]
+        "chunks": indexed_chunks
+    }
+
+
+@router.get("/stats")
+def document_stats():
+
+    return {
+        "total_chunks": get_chunk_count()
+    }
+
+
+@router.get("/search")
+def search(
+    q: str = Query(min_length=1, max_length=2000),
+    top_k: int = Query(default=5, ge=1, le=20)
+):
+
+    try:
+        matches = search_documents(q, top_k)
+
+    except Exception:
+        logger.exception("Document search failed")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Document search unavailable"
+        )
+
+    return {
+        "question": q,
+        "matches": matches
     }
